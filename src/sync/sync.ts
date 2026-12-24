@@ -6,7 +6,7 @@ import { getSnapshot, save, subscribe } from '../lib/store'
 import { flushAll } from '../ui/hooks'
 import { toast } from '../ui/toast'
 import { sync, type Device } from './engine'
-import { GitHub, SyncError, type Problem, type Repo } from './github'
+import { GitHub, request, SyncError, type Problem, type Repo } from './github'
 import { WorkerVault } from './vault'
 
 export interface SyncState {
@@ -44,12 +44,7 @@ async function login(stale?: string): Promise<NonNullable<typeof access>> {
   // One window at a time: GitHub accepts each refresh only once.
   return navigator.locks.request('mysb-login', async () => {
     if (good()) return access!
-    let res: Response
-    try {
-      res = await fetch('/auth/token', { method: 'POST', cache: 'no-store', body: JSON.stringify({ stale }) })
-    } catch {
-      throw new SyncError('offline')
-    }
+    const res = await request(fetch, '/auth/token', { method: 'POST', cache: 'no-store', body: JSON.stringify({ stale }) }, 60_000)
     if (res.status === 401) throw new SyncError('signed-out')
     if (res.status === 502) throw new SyncError('offline')
     if (!res.ok || !res.headers.get('Content-Type')?.includes('json')) throw new SyncError('not-ready')
@@ -83,6 +78,7 @@ export async function connect(repo: Repo) {
   void tx.objectStore('meta').put(link, 'link')
   await tx.done
   full = true
+  unsure.clear()
   set({ link, problem: undefined, detail: undefined })
   await run(true)
 }
@@ -97,12 +93,15 @@ export async function disconnect() {
   })
   access = undefined
   set({ link: undefined, problem: undefined, detail: undefined })
-  await fetch('/auth/logout', { method: 'POST' }).catch(() => {})
+  await request(fetch, '/auth/logout', { method: 'POST' }, 20_000).catch(() => {})
 }
 
 // ---- Device ----
 
+const unsure: Device['unsure'] = new Map()
+
 const device = (link: Link): Device => ({
+  unsure,
   entries: () => getSnapshot().all,
   flush: flushAll,
   save,
