@@ -4,12 +4,16 @@ export const isMood = (v: unknown): v is Mood => MOODS.includes(v as Mood)
 
 export interface Entry {
   id: string
-  /** A dated journal entry, or a page that [[links]] point to. */
-  kind: 'journal' | 'page'
+  /** A dated journal entry, a page that [[links]] point to, or a category's name and icon. */
+  kind: 'journal' | 'page' | 'category'
   title: string
-  /** Local wall-clock time, YYYY-MM-DDTHH:mm. Empty for pages. */
+  /** Local wall-clock time, YYYY-MM-DDTHH:mm. Empty for the other kinds. */
   date: string
   mood?: Mood
+  /** The category's name. At most one, for journal entries. */
+  category?: string
+  /** An emoji, for categories. */
+  icon?: string
   body: string
   /** Photo file names, e.g. 3f2a….webp */
   photos: string[]

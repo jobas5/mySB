@@ -18,6 +18,8 @@ export function merge(base: Entry, mine: Entry, theirs: Entry): Entry | undefine
     title: pick('title'),
     date: pick('date'),
     mood: pick('mood'),
+    category: pick('category'),
+    icon: pick('icon'),
     extra: pick('extra'),
     body,
     photos: mergeList(base.photos, mine.photos, theirs.photos),
@@ -62,7 +64,7 @@ function mergeList(base: string[], mine: string[], theirs: string[]): string[] {
 }
 
 export const sameContent = (a: Entry, b: Entry) =>
-  a.title === b.title && a.body === b.body && a.date === b.date && a.mood === b.mood && a.extra === b.extra && a.photos.join() === b.photos.join()
+  a.title === b.title && a.body === b.body && a.date === b.date && a.mood === b.mood && a.category === b.category && a.icon === b.icon && a.extra === b.extra && a.photos.join() === b.photos.join()
 
 export const otherVersion = (e: Entry): Entry => ({
   ...e,

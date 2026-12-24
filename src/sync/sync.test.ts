@@ -437,3 +437,25 @@ test('a real edit elsewhere still counts after a lost answer', async () => {
   await settle()
   expect(mac.live().map((e) => e.body).sort()).toEqual(['mac', 'phone'])
 })
+
+test('a category set on one device and words written on the other are combined', async () => {
+  mac.write('a', { body: 'one' })
+  await settle()
+  mac.write('a', { category: 'Work' })
+  phone.write('a', { body: 'one\ntwo' })
+  await settle()
+  expect(phone.live()).toHaveLength(1)
+  expect(mac.all.get('a')).toMatchObject({ category: 'Work', body: 'one\ntwo' })
+})
+
+test('categories sync with their icon, and disappear everywhere when removed', async () => {
+  const make = (d: Phone, id: string) => (d.all = new Map(d.all).set(id, { ...blankEntry(id), kind: 'category', title: 'Work', date: '', icon: '💼' }))
+  make(mac, 'k1')
+  await settle()
+  expect(phone.all.get('k1')).toMatchObject({ kind: 'category', title: 'Work', icon: '💼' })
+  expect([...hub.files().keys()]).toContain('categories/Work.md')
+  await phone.save([], ['k1'])
+  await settle()
+  expect(mac.live()).toEqual([])
+  expect([...hub.files().keys()]).toEqual(['README.md'])
+})

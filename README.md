@@ -63,7 +63,7 @@ owner's login can reach it, and uploads stop at 9 GB to stay within the free 10 
 
 - `src/lib/text.ts`: links, tags, search and previews
 - `src/lib/markdown.ts`: the Markdown file format, readable by Obsidian
-- `src/lib/store.ts`: entries in memory and in IndexedDB
+- `src/lib/store.ts`: entries, pages and categories in memory and in IndexedDB
 - `src/lib/backup.ts`: export and import; `apple.ts` reads Apple Journal exports
 - `src/sync/engine.ts`: two-way sync; `merge.ts` combines edits from two devices
 - `src/sync/github.ts`: the GitHub calls sync uses

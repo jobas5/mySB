@@ -63,7 +63,15 @@ export function useScroll(key: string) {
 export const pageHref = (title: string) => '#/page/' + encodeURIComponent(title)
 export const tagHref = (tag: string) => '#/tag/' + encodeURIComponent(tag)
 export const entryHref = (e: Entry) => (e.kind === 'page' ? pageHref(e.title) : '#/entry/' + e.id)
-export const newEntry = () => go('/entry/' + crypto.randomUUID())
+export const categoryHref = (name: string) => '#/category/' + encodeURIComponent(name)
+
+/** The category a new entry starts in, when it was begun from that category. */
+export const startIn = new Map<string, string>()
+export const newEntry = (category?: string) => {
+  const id = crypto.randomUUID()
+  if (category) startIn.set(id, category)
+  go('/entry/' + id)
+}
 
 // ---- Autosave ----
 

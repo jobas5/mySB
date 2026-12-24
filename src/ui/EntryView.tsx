@@ -3,8 +3,9 @@ import { addPhoto, removeUnusedPhoto } from '../lib/photos'
 import { parse, restore, trash } from '../lib/store'
 import { blankEntry, MOODS } from '../lib/types'
 import { formatDay } from './Card'
+import { Badge, CategoryPicker } from './Categories'
 import { Editor, tools, type EditorHandle } from './Editor'
-import { back, entryHref, pageHref, useDraft, useStore, type SaveState } from './hooks'
+import { back, entryHref, pageHref, startIn, useDraft, useStore, type SaveState } from './hooks'
 import { Icon, MoodFace, moodName } from './icons'
 import { PhotoStrip } from './Photos'
 import { failed, toast } from './toast'
@@ -49,7 +50,8 @@ export function Toolbar({ editor, onPhotos }: { editor: React.RefObject<EditorHa
 export function EntryView({ id }: { id: string }) {
   const { all, mentions } = useStore()
   const [isNew] = useState(() => !all.has(id))
-  const { draft, update, flush, state, stored } = useDraft(() => all.get(id) ?? blankEntry(id))
+  const { draft, update, flush, state, stored } = useDraft(() => all.get(id) ?? { ...blankEntry(id), category: startIn.get(id) })
+  const [picking, setPicking] = useState(false)
   const editor = useRef<EditorHandle>(null)
   const photos = useRef(draft.photos)
   photos.current = draft.photos
@@ -134,6 +136,7 @@ export function EntryView({ id }: { id: string }) {
             </button>
           )}
         </header>
+        <div className="facts">
         <label className="when">
           <span>{formatDay(draft.date, true)}</span>
           <input
@@ -143,6 +146,12 @@ export function EntryView({ id }: { id: string }) {
             onChange={(ev) => ev.target.value && update({ date: ev.target.value.slice(0, 16) })}
           />
         </label>
+          <button className="category" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+            {draft.category ? <Badge name={draft.category} /> : <i className="badge none" />}
+            <span>{draft.category ?? 'Add category'}</span>
+          </button>
+        </div>
+        {picking && <CategoryPicker title="Category" now={draft.category} onPick={(category) => update({ category })} onClose={() => setPicking(false)} />}
         <input
           className="title"
           placeholder="Title"

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { load } from '../lib/store'
 import { newEntry, go, useRoute, useScroll } from './hooks'
 import { Icon, type IconName } from './icons'
+import { CategoryList } from './Categories'
 import { EntryView } from './EntryView'
 import { PageView } from './PageView'
 import { Pages, Search, TagView, Timeline } from './Lists'
@@ -11,7 +12,7 @@ import { startSync, useSync } from '../sync/sync'
 import { Toasts } from './toast'
 
 const nav: { to: string; names: string[]; label: string; icon: IconName }[] = [
-  { to: '#/', names: ['', 'entry'], label: 'Journal', icon: 'journal' },
+  { to: '#/', names: ['', 'entry', 'category', 'uncategorized'], label: 'Journal', icon: 'journal' },
   { to: '#/pages', names: ['pages', 'page', 'tag'], label: 'Pages', icon: 'pages' },
   { to: '#/search', names: ['search'], label: 'Search', icon: 'search' },
   { to: '#/settings', names: ['settings'], label: 'Settings', icon: 'settings' },
@@ -52,6 +53,7 @@ export function App() {
 function Shell() {
   const { name, arg } = useRoute()
   const writing = name === 'entry'
+  const category = name === 'category' ? arg : undefined
   const { problem, home } = useSync()
   useScroll(name === 'search' || name === 'settings' ? name : `${name}/${arg}`)
 
@@ -62,13 +64,13 @@ function Shell() {
   useEffect(() => {
     const keys = (ev: KeyboardEvent) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.code === 'KeyK') go('/search')
-      else if (ev.altKey && !ev.metaKey && !ev.ctrlKey && ev.code === 'KeyN') newEntry()
+      else if (ev.altKey && !ev.metaKey && !ev.ctrlKey && ev.code === 'KeyN') newEntry(category)
       else return
       ev.preventDefault()
     }
     addEventListener('keydown', keys)
     return () => removeEventListener('keydown', keys)
-  }, [])
+  }, [category])
 
   return (
     <div className={`app${writing ? ' writing' : ''}`}>
@@ -83,10 +85,11 @@ function Shell() {
             <span>{n.label}</span>
           </a>
         ))}
-        <button className="new" onClick={newEntry} title="New entry (Alt+N)">
+        <button className="new" onClick={() => newEntry(category)} title="New entry (Alt+N)">
           <Icon name="plus" />
           <span>New entry</span>
         </button>
+        <CategoryList at={name === '' ? undefined : name === 'uncategorized' ? null : (category ?? '')} />
         <SyncLine />
       </nav>
       <main>
@@ -95,7 +98,9 @@ function Shell() {
             mySB has a new address. Your entries here are synced, so you can connect GitHub there and continue: <a href={home}>{new URL(home).host}</a>
           </p>
         )}
-        {name === '' && <Timeline />}
+        {name === '' && <Timeline key="all" />}
+        {category && <Timeline key={category.toLowerCase()} category={category} />}
+        {name === 'uncategorized' && <Timeline key="none" category={null} />}
         {name === 'entry' && <EntryView key={arg} id={arg} />}
         {name === 'pages' && <Pages />}
         {name === 'page' && <PageView key={arg.toLowerCase()} title={arg} />}

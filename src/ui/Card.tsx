@@ -1,7 +1,8 @@
 import { excerpt, findLinks, pieces, titleKey } from '../lib/text'
 import type { Entry } from '../lib/types'
-import { entryHref, pageHref, tagHref } from './hooks'
-import { MoodFace, moodName } from './icons'
+import { Badge } from './Categories'
+import { categoryHref, entryHref, pageHref, tagHref } from './hooks'
+import { Icon, MoodFace, moodName } from './icons'
 import { Mosaic } from './Photos'
 
 const day = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' })
@@ -32,12 +33,28 @@ const linkText = (e: Entry, key?: string) => {
   return l ? e.body.slice(l.from, l.to) : undefined
 }
 
-export function Card({ entry, year, around, linkKey }: { entry: Entry; year?: boolean; around?: string; linkKey?: string }) {
+interface CardProps {
+  entry: Entry
+  year?: boolean
+  around?: string
+  linkKey?: string
+  /** While selecting: whether this entry is chosen, and what a click does. */
+  chosen?: boolean
+  onChoose?: (range: boolean) => void
+}
+
+export function Card({ entry, year, around, linkKey, chosen, onChoose }: CardProps) {
   const when = entry.kind === 'journal' ? formatDay(entry.date, year) : 'Page'
   const text = excerpt(entry.body, 320, linkText(entry, linkKey) ?? around)
   return (
-    <article className="card">
-      <a className="cover" href={entryHref(entry)} aria-label={`Open ${entry.title || when}`} />
+    <article className={`card${onChoose ? ' choosing' : ''}`}>
+      {onChoose ? (
+        <button className="cover" aria-pressed={chosen} aria-label={`Select ${entry.title || when}`} onClick={(ev) => onChoose(ev.shiftKey)}>
+          <Icon name="check" />
+        </button>
+      ) : (
+        <a className="cover" href={entryHref(entry)} aria-label={`Open ${entry.title || when}`} />
+      )}
       {entry.photos.length > 0 && <Mosaic names={entry.photos} alt={`Photo from ${when}`} />}
       {(entry.title || text) && (
         <div className="words">
@@ -51,12 +68,20 @@ export function Card({ entry, year, around, linkKey }: { entry: Entry; year?: bo
       )}
       <footer>
         {entry.kind === 'journal' ? <time dateTime={entry.date}>{when}</time> : <span>{when}</span>}
-        {entry.mood && (
-          <span className="felt">
-            <MoodFace mood={entry.mood} />
-            {moodName[entry.mood]}
-          </span>
-        )}
+        <span className="marks">
+          {entry.category && (
+            <a className="category" href={categoryHref(entry.category)}>
+              <Badge name={entry.category} />
+              <span>{entry.category}</span>
+            </a>
+          )}
+          {entry.mood && (
+            <span className="felt">
+              <MoodFace mood={entry.mood} />
+              {moodName[entry.mood]}
+            </span>
+          )}
+        </span>
       </footer>
     </article>
   )

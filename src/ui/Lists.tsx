@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { matches, titleKey } from '../lib/text'
 import { MOODS, type Entry, type Mood } from '../lib/types'
 import { Card, formatMonth } from './Card'
+import { CategoryList, CategoryTools, useSelection } from './Categories'
 import { go, newEntry, pageHref, tagHref, useStore } from './hooks'
 import { MoodFace, moodName } from './icons'
 
@@ -28,9 +29,14 @@ function Cards({ id, entries, children }: { id: string; entries: Entry[]; childr
   )
 }
 
-export function Timeline() {
-  const { journal } = useStore()
-  if (!journal.length)
+/** The journal, one category of it, or (`null`) the entries without a category. */
+export function Timeline({ category }: { category?: string | null }) {
+  const { journal, categories } = useStore()
+  const found = category ? categories.get(titleKey(category)) : undefined
+  const none = useMemo(() => journal.filter((e) => !e.category), [journal])
+  const entries = category === undefined ? journal : category === null ? none : (found?.entries ?? [])
+  const { button, bar, props } = useSelection(entries)
+  if (!journal.length && !categories.size)
     return (
       <div className="empty">
         <h1>Start with today</h1>
@@ -38,27 +44,36 @@ export function Timeline() {
           Write what happened, add a photo, or note how you feel. Put a person, place or idea in <span className="md-link">[[double brackets]]</span> and
           mySB collects every day you mention it.
         </p>
-        <button className="primary" onClick={newEntry}>
+        <button className="primary" onClick={() => newEntry()}>
           Write your first entry
         </button>
       </div>
     )
   return (
     <div className="column">
-      <h1>Journal</h1>
-      <Cards id="journal" entries={journal}>
+      <header className="head">
+        <h1>{category === undefined ? (categories.size ? 'All entries' : 'Journal') : category === null ? 'No category' : (found?.name ?? category)}</h1>
+        <div className="actions">
+          {category && <CategoryTools name={category} />}
+          {button}
+        </div>
+      </header>
+      <CategoryList at={category} row />
+      {!entries.length && <p className="quiet">{category ? 'Nothing here yet. Write a new entry, or select entries in your journal and set their category.' : 'Every entry has a category.'}</p>}
+      <Cards id={`journal/${category}`} entries={entries}>
         {(shown) => {
           const months = Map.groupBy(shown, (e) => e.date.slice(0, 7))
           return [...months.values()].map((list) => (
             <section key={list[0].date.slice(0, 7)}>
               <h2 className="month">{formatMonth(list[0].date)}</h2>
               {list.map((e) => (
-                <Card key={e.id} entry={e} />
+                <Card key={e.id} entry={e} {...props(e)} />
               ))}
             </section>
           ))
         }}
       </Cards>
+      {bar}
     </div>
   )
 }
@@ -80,7 +95,7 @@ export function Pages() {
         <p>
           Pages appear when you link to them. Type <span className="md-link">[[</span> in an entry and add a name, such as a person, a place or a project.
         </p>
-        <button className="primary" onClick={newEntry}>
+        <button className="primary" onClick={() => newEntry()}>
           New entry
         </button>
       </div>
@@ -144,10 +159,14 @@ export function Search({ query }: { query: string }) {
   // Linked names without notes of their own are worth finding too.
   const names = typed && !mood ? [...mentions.values()].filter((m) => !pages.has(m.key) && matches({ title: m.title, body: '' }, typed)) : []
   const total = found.length + names.length
+  const { button, bar, props } = useSelection(found)
 
   return (
     <div className="column">
-      <h1>Search</h1>
+      <header className="head">
+        <h1>Search</h1>
+        <div className="actions">{button}</div>
+      </header>
       <input
         ref={input}
         type="search"
@@ -186,8 +205,9 @@ export function Search({ query }: { query: string }) {
         </ul>
       )}
       <Cards key={typed + mood} id={`search/${typed}/${mood}`} entries={found}>
-        {(shown) => shown.map((e) => <Card key={e.id} entry={e} year around={typed.split(/\s+/)[0]} />)}
+        {(shown) => shown.map((e) => <Card key={e.id} entry={e} year around={typed.split(/\s+/)[0]} {...props(e)} />)}
       </Cards>
+      {bar}
     </div>
   )
 }
