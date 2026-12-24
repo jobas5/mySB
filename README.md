@@ -64,6 +64,7 @@ owner's login can reach it, and uploads stop at 9 GB to stay within the free 10 
 - `src/lib/text.ts`: links, tags, search and previews
 - `src/lib/markdown.ts`: the Markdown file format, readable by Obsidian
 - `src/lib/store.ts`: entries, pages and categories in memory and in IndexedDB
+- `src/lib/lock.ts`: the app lock. It hides the journal on a device; it does not encrypt it
 - `src/lib/backup.ts`: export and import; `apple.ts` reads Apple Journal exports
 - `src/sync/engine.ts`: two-way sync; `merge.ts` combines edits from two devices
 - `src/sync/github.ts`: the GitHub calls sync uses
@@ -76,5 +77,5 @@ owner's login can reach it, and uploads stop at 9 GB to stay within the free 10 
 1. **Local app** (done)
 2. **GitHub login and sync, Cloudflare hosting, install on Android** (done)
 3. **Import from Apple Journal** (done, except video)
-4. Landing page, demo, app lock, "on this day"
+4. Categories and app lock (done), landing page, demo, "on this day"
 5. Mac and Windows downloads, Google Drive, encryption, graph view

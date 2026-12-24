@@ -3,6 +3,7 @@ import { exportZip, importZip, readImport, saveApple, type AppleImport } from '.
 import { purge, restore } from '../lib/store'
 import { localStamp, type Entry } from '../lib/types'
 import { formatDay } from './Card'
+import { LockPanel } from './Lock'
 import { useStore } from './hooks'
 import { SyncPanel } from './SyncPanel'
 import { useSync } from '../sync/sync'
@@ -101,6 +102,7 @@ export function Settings({ note }: { note: string }) {
         )}
       </section>
       <SyncPanel note={note} />
+      <LockPanel />
       <section className="panel">
         <h2>Backup and import</h2>
         <p>A backup is a zip of Markdown files and photos. You can also open the unzipped folder in Obsidian.</p>

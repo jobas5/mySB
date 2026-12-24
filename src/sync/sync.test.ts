@@ -459,3 +459,13 @@ test('categories sync with their icon, and disappear everywhere when removed', a
   expect(mac.live()).toEqual([])
   expect([...hub.files().keys()]).toEqual(['README.md'])
 })
+
+test('a category renamed on two devices stays one category', async () => {
+  const put = (d: Phone, patch: object) => (d.all = new Map(d.all).set('k1', { ...blankEntry('k1'), kind: 'category', date: '', ...d.all.get('k1'), ...patch }))
+  put(mac, { title: 'Work' })
+  await settle()
+  put(mac, { title: 'Office', updatedAt: 9e12 })
+  put(phone, { title: 'Job', icon: '💼', updatedAt: 8e12 })
+  await settle()
+  for (const d of [mac, phone]) expect(d.live().map((e) => [e.title, e.icon])).toEqual([['Office', '💼']])
+})

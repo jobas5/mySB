@@ -6,6 +6,7 @@ import { CategoryList } from './Categories'
 import { EntryView } from './EntryView'
 import { PageView } from './PageView'
 import { Pages, Search, TagView, Timeline } from './Lists'
+import { LockScreen, useLock } from './Lock'
 import { Settings } from './Settings'
 import { SyncLine } from './SyncPanel'
 import { startSync, useSync } from '../sync/sync'
@@ -19,6 +20,7 @@ const nav: { to: string; names: string[]; label: string; icon: IconName }[] = [
 ]
 
 export function App() {
+  const { locked } = useLock()
   const [ready, setReady] = useState<'no' | 'yes' | 'failed'>('no')
   const start = () => {
     setReady('no')
@@ -47,7 +49,8 @@ export function App() {
         </button>
       </div>
     )
-  return <Shell />
+  // Nothing of the journal is on the page while it's locked.
+  return locked ? <LockScreen /> : <Shell />
 }
 
 function Shell() {

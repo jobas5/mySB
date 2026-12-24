@@ -12,7 +12,8 @@ export function merge(base: Entry, mine: Entry, theirs: Entry): Entry | undefine
 
   const bothRenamed = mine.title !== theirs.title && mine.title !== base.title && theirs.title !== base.title
   const body = mergeText(base.body, mine.body, theirs.body)
-  if (bothRenamed || body === undefined) return
+  // A category is only a name and an icon: the latest name wins.
+  if ((bothRenamed && base.kind !== 'category') || body === undefined) return
   return {
     ...theirs,
     title: pick('title'),
