@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { exportZip, importZip } from './backup'
 import { db } from './db'
 import { filePath, fromMarkdown, toMarkdown } from './markdown'
-import { getSnapshot, load, purge, renamePage, restore, save, trash } from './store'
+import { addCategory, editCategory, getSnapshot, load, purge, removeCategory, renamePage, restore, save, setCategory, trash, undoCategory } from './store'
 import { blankEntry, type Entry } from './types'
 
 const entry = (id: string, patch: Partial<Entry> = {}): Entry => ({ ...blankEntry(id), date: '2026-12-24T09:00', ...patch })
@@ -109,4 +109,55 @@ test('importing keeps newer local edits and both pages with one title', async ()
     'Bali (imported)': 'theirs',
   })
   await expect(importZip(new Blob(['nope']))).rejects.toThrow('isn’t a mySB backup')
+})
+
+test('categories: make, assign, rename, combine, remove, undo', async () => {
+  const mk = (id: string, category?: string): Entry => entry(id, { category, body: id })
+  const list = () => [...getSnapshot().categories.values()].map((c) => [c.name, c.icon, c.entries.length])
+  await addCategory('  Work   stuff ', '💼')
+  await addCategory('Empty')
+  await save([mk('c1', 'Work stuff'), mk('c2'), mk('c3', 'Travel'), page('c4', 'P4')])
+  expect(list()).toEqual([['Work stuff', '💼', 1], ['Empty', undefined, 0], ['Travel', undefined, 1]])
+  await expect(addCategory('empty')).rejects.toThrow('already exists')
+  await setCategory(['c2', 'c4'], 'work STUFF')
+  expect(getSnapshot().all.get('c2')!.category).toBe('Work stuff')
+  expect(getSnapshot().all.get('c4')!.category).toBeUndefined()
+
+  expect(await editCategory('Work stuff', 'Office', '🏢')).toBe('Office')
+  expect(await editCategory('Travel', 'Travel', '✈️')).toBe('Travel')
+  expect(list()).toEqual([['Office', '🏢', 2], ['Empty', undefined, 0], ['Travel', '✈️', 1]])
+  await load()
+  expect(list()).toEqual([['Office', '🏢', 2], ['Empty', undefined, 0], ['Travel', '✈️', 1]])
+
+  const before = await removeCategory('Office')
+  expect(getSnapshot().all.get('c1')!.category).toBeUndefined()
+  expect(getSnapshot().deleted).toEqual([])
+  await undoCategory(before)
+  expect(list()[0]).toEqual(['Office', '🏢', 2])
+  expect(await editCategory('Office', 'travel')).toBe('Travel')
+  expect(list()).toEqual([['Empty', undefined, 0], ['Travel', '✈️', 3]])
+})
+
+test('categories are kept in a backup', async () => {
+  await addCategory('Kuliah: S1/S2', '🎓')
+  await save([entry('b1', { category: 'Kuliah: S1/S2', body: 'x' })])
+  const zip = await exportZip()
+  await wipe()
+  await load()
+  await importZip(zip)
+  await importZip(zip)
+  const c = [...getSnapshot().categories.values()]
+  expect(c.map((x) => [x.name, x.icon, x.entries.length, x.made.length])).toEqual([['Kuliah: S1/S2', '🎓', 1, 1]])
+})
+
+test('a category survives a device with an older mySB', async () => {
+  const e: Entry = { ...blankEntry('old1'), body: 'x', category: 'Kuliah: "S1"', extra: 'weather: sunny' }
+  const text = toMarkdown(e)
+  expect(fromMarkdown(text)).toMatchObject({ category: 'Kuliah: "S1"', extra: 'weather: sunny' })
+  // The older version puts lines it doesn't know in `extra`, and that is what it stored.
+  await save([{ ...e, category: undefined, extra: 'category: "Kuliah: \\"S1\\""\nweather: sunny' }])
+  expect(toMarkdown(getSnapshot().all.get('old1')!)).toBe(text)
+  await load()
+  expect(getSnapshot().all.get('old1')).toMatchObject({ category: 'Kuliah: "S1"', extra: 'weather: sunny' })
+  expect(toMarkdown(getSnapshot().all.get('old1')!)).toBe(text)
 })

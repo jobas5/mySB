@@ -196,6 +196,11 @@ export async function importZip(file: Blob | Files): Promise<ImportResult> {
       continue
     }
     let entry = e
+    const category = e.kind === 'category' && getSnapshot().categories.get(titleKey(e.title))
+    if (category && category.made.some((m) => m.id !== e.id)) {
+      result.unchanged++
+      continue
+    }
     if (e.kind === 'page') {
       const same = pages.get(titleKey(e.title))
       if (same && same.id !== e.id) {

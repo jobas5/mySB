@@ -14,6 +14,9 @@ const paths = {
   bold: 'M8 5h5a3.4 3.4 0 0 1 0 6.8H8zM8 11.8h6a3.6 3.6 0 0 1 0 7.2H8z',
   heading: 'M6.5 5v14M17.5 5v14M6.5 12h11',
   list: 'M9 7h11M9 12h11M9 17h11M4.8 7h.01M4.8 12h.01M4.8 17h.01',
+  check: 'M5.5 12.5l4.2 4.2L18.5 8',
+  edit: 'M5 19l.8-3.8L16 5l3 3L8.8 18.2zM14 7l3 3',
+  lock: 'M6.5 11h11v8.5h-11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
 }
 export type IconName = keyof typeof paths

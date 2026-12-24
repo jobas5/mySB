@@ -1,12 +1,13 @@
 // Runs the sync engine at the right moments and tells the screens how it's going.
 import { useSyncExternalStore } from 'react'
-import { db, type Link } from '../lib/db'
+import { db, eraseAll, type Link } from '../lib/db'
 import { storePhoto } from '../lib/photos'
+import { toMarkdown } from '../lib/markdown'
 import { getSnapshot, save, subscribe } from '../lib/store'
 import { flushAll } from '../ui/hooks'
 import { toast } from '../ui/toast'
 import { sync, type Device } from './engine'
-import { GitHub, request, SyncError, type Problem, type Repo } from './github'
+import { blobSha, GitHub, request, SyncError, type Problem, type Repo } from './github'
 import { WorkerVault } from './vault'
 
 export interface SyncState {
@@ -83,6 +84,20 @@ export async function connect(repo: Repo) {
   await run(true)
 }
 
+/** How many entries GitHub doesn't have in their latest version. */
+export async function unsent(): Promise<number> {
+  const bases = state.link ? await device(state.link).bases() : new Map<string, never>()
+  let n = 0
+  for (const e of getSnapshot().all.values()) if (!e.deletedAt && e.kind !== 'category' && bases.get(e.id)?.hash !== (await blobSha(toMarkdown(e)))) n++
+  return n
+}
+
+/** Ends the GitHub login on this device. */
+export async function logout() {
+  access = undefined
+  await request(fetch, '/auth/logout', { method: 'POST' }, 20_000).catch(() => {})
+}
+
 /** Stops syncing. Entries stay on this device and on GitHub. */
 export async function disconnect() {
   await navigator.locks.request('mysb-sync', async () => {
@@ -91,9 +106,15 @@ export async function disconnect() {
     void tx.objectStore('meta').delete('link')
     await tx.done
   })
-  access = undefined
   set({ link: undefined, problem: undefined, detail: undefined })
-  await request(fetch, '/auth/logout', { method: 'POST' }, 20_000).catch(() => {})
+  await logout()
+}
+
+/** Erases the journal on this device only. What is on GitHub stays there. */
+export async function eraseDevice() {
+  // Not while a sync is writing, or it would put entries back.
+  await navigator.locks.request('mysb-sync', eraseAll)
+  await logout()
 }
 
 // ---- Device ----

@@ -65,3 +65,11 @@ export function db() {
   )
   return handle
 }
+
+/** Erase the journal on this device. */
+export async function eraseAll() {
+  const d = await db()
+  const tx = d.transaction(['entries', 'photos', 'base', 'meta'], 'readwrite')
+  for (const s of ['entries', 'photos', 'base', 'meta'] as const) void tx.objectStore(s).clear()
+  await tx.done
+}

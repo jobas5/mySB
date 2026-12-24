@@ -1,10 +1,12 @@
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
+import { startLock } from './lib/lock'
 import { App } from './ui/App'
 import { flushAll } from './ui/hooks'
 import { toast } from './ui/toast'
 import './style.css'
 
+startLock()
 createRoot(document.getElementById('root')!).render(<App />)
 
 const update = registerSW({

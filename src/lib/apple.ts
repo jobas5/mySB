@@ -21,14 +21,6 @@ const clean = (s: string) => decode(s).replace(/[\u200b\ufeff]/g, '').replace(/[
 const SECRET = /pass ?(word|code)|kata ?sandi|\bpass\b|\bpwd?\b|\bpin\b|\botp\b|recovery (key|code)|seed phrase|api[ _-]?key|secret|token|\b(sk-|ghp_|akia|aiza)\w{10}|\b(\d{4}[ -]?){3}\d{4}\b/i
 const SECRET_TITLE = /account|akun|log ?in|user ?name/i
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'ma[yi]', 'jun', 'jul', 'a[ug][gut]', 'sep', 'o[ck]t', 'nov', 'de[cs]']
-/** Apple uses the date as the title of entries that have none. */
-function isJustTheDate(title: string, day: string) {
-  const [y, m, d] = day.split('-').map(Number)
-  const month = `${MONTHS[m - 1]}\\p{L}*\\.?`
-  return new RegExp(`^(0?${d} ${month} ${y}|${month} 0?${d},? ${y})$`, 'iu').test(title)
-}
-
 interface Look {
   bold?: boolean
   italic?: boolean
@@ -166,7 +158,7 @@ export function readAppleEntry(html: string, fileName: string): AppleEntry | und
   const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')
   return {
     day,
-    title: isJustTheDate(title, day) ? '' : title,
+    title,
     body,
     images,
     other,
