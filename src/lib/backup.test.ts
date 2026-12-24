@@ -27,7 +27,7 @@ test('an Apple Journal export is read, saved once, and keeps its order', async (
   const by = (body: string) => a.entries.find((e) => e.entry.body === body)!
   expect(a.entries).toHaveLength(3)
   expect(by('first').entry.date).toBe('2026-03-03T12:00')
-  expect(by('second').entry).toMatchObject({ date: '2026-03-03T12:01', title: '' })
+  expect(by('second').entry).toMatchObject({ date: '2026-03-03T12:01', title: '3 Mar 2026' })
   expect(a.entries.filter((e) => e.secret).map((e) => e.entry.title)).toEqual(['Bank'])
 
   const ids = new Set(a.entries.filter((e) => !e.secret).map((e) => e.entry.id))

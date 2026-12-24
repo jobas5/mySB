@@ -15,9 +15,8 @@ test('paragraphs, blank lines and characters', () => {
   expect(e).toMatchObject({ day: '2026-03-03', title: 'A day', body: 'Tom & I’m 😌\nnext\n\na <b>\nc', images: [], other: 0, secret: false })
 })
 
-test('a title that is only the date is dropped', () => {
-  for (const t of ['3 Mar 2026', '03 March 2026', 'Mar 3, 2026', '3 Maret 2026']) expect(read(p('x'), t).title, t).toBe('')
-  for (const t of ['4 Mar 2026', '3 Mar 2026 party', '3 Apr 2026']) expect(read(p('x'), t).title).toBe(t)
+test('a title that is the date is kept, because people write those themselves', () => {
+  for (const t of ['3 Mar 2026', '3 March 2026', '']) expect(read(p('x'), t).title).toBe(t)
 })
 
 test('lists and styles', () => {
