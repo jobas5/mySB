@@ -74,7 +74,7 @@ owner's login can reach it, and uploads stop at 9 GB to stay within the free 10 
 ## Plan
 
 1. **Local app** (done)
-2. **GitHub login and sync, Cloudflare hosting** (done), install on Android (being tested)
+2. **GitHub login and sync, Cloudflare hosting, install on Android** (done)
 3. **Import from Apple Journal** (done, except video)
 4. Landing page, demo, app lock, "on this day"
 5. Mac and Windows downloads, Google Drive, encryption, graph view
