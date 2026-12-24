@@ -33,6 +33,7 @@ export function App() {
     )
   }
   useEffect(start, [])
+  useEffect(() => sessionStorage.removeItem('mysb-boot'), [])
 
   if (ready === 'no') return null
   if (ready === 'failed')
@@ -51,7 +52,7 @@ export function App() {
 function Shell() {
   const { name, arg } = useRoute()
   const writing = name === 'entry'
-  const { problem } = useSync()
+  const { problem, home } = useSync()
   useScroll(name === 'search' || name === 'settings' ? name : `${name}/${arg}`)
 
   useEffect(() => {
@@ -89,6 +90,11 @@ function Shell() {
         <SyncLine />
       </nav>
       <main>
+        {home && !writing && (
+          <p className="moved">
+            mySB has a new address. Your entries here are synced, so you can connect GitHub there and continue: <a href={home}>{new URL(home).host}</a>
+          </p>
+        )}
         {name === '' && <Timeline />}
         {name === 'entry' && <EntryView key={arg} id={arg} />}
         {name === 'pages' && <Pages />}

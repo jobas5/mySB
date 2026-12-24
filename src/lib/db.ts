@@ -16,6 +16,8 @@ export interface Base {
 /** The repository this device syncs with. */
 export interface Link {
   repo: string
+  /** GitHub's number for the repository, which stays the same when it's renamed. */
+  repoId?: number
   branch: string
   head?: string
   syncedAt?: number

@@ -8,6 +8,7 @@ import { filePath, fromMarkdown, toMarkdown } from '../lib/markdown'
 import { titleKey } from '../lib/text'
 import type { Entry } from '../lib/types'
 import { blobSha, SyncError, type Change, type GitHub, type TreeItem } from './github'
+import type { Vault } from './vault'
 import { merge, otherVersion, sameContent } from './merge'
 
 /** What the engine needs from the device. Tests use a simple in-memory one. */
@@ -54,12 +55,18 @@ const missing = (err: unknown) => {
 /** Markdown files that aren't mySB entries: left alone, but their photos count as used. */
 const foreign = new Map<string, string>()
 
-export async function sync(gh: GitHub, device: Device, link: Link, full: boolean): Promise<Result> {
+/** Photos that were nowhere to be found, and when we last looked. */
+const absent = new Map<string, number>()
+const lookedLately = (name: string) => Date.now() - (absent.get(name) ?? 0) < 5 * 60_000
+const DAY = 86_400_000
+
+/** With a vault, photos are kept there instead of in the repository. */
+export async function sync(gh: GitHub, device: Device, link: Link, full: boolean, vault?: Vault): Promise<Result> {
   let conflicts = 0
   let known = link.head
   for (let tries = 0; tries < 5; tries++) {
     if (tries) await new Promise((r) => setTimeout(r, 200 * tries + Math.random() * 300))
-    const r = await attempt(gh, device, { ...link, head: known }, full || tries > 0)
+    const r = await attempt(gh, device, { ...link, head: known }, full || tries > 0, vault)
     conflicts += r.conflicts
     known = r.head ?? known
     if (r.status !== 'retry') return { done: r.status === 'done', conflicts }
@@ -74,7 +81,7 @@ interface Attempt {
   head?: string
 }
 
-async function attempt(gh: GitHub, device: Device, link: Link, full: boolean): Promise<Attempt> {
+async function attempt(gh: GitHub, device: Device, link: Link, full: boolean, vault?: Vault): Promise<Attempt> {
   const { repo, branch } = link
   await device.flush()
   const head = (await gh.head(repo, branch)) ?? (await gh.start(repo, branch))
@@ -92,19 +99,22 @@ async function attempt(gh: GitHub, device: Device, link: Link, full: boolean): P
   let bases = await device.bases()
   const have = await device.photoNames()
   if (!full && head === link.head) {
-    const waiting = [...device.entries().values()].some((e) => isLive(e) && e.photos.some((p) => !have.has(p)))
+    const waiting = [...device.entries().values()].some((e) => isLive(e) && e.photos.some((p) => !have.has(p) && !lookedLately(p)))
     if (!waiting && !(await changedHere(device, bases))) return { status: 'done', conflicts: 0 }
   }
 
+  device.progress?.('Syncing…')
   const tree = await gh.tree(repo, head)
   const pulled = await pull(gh, device, repo, tree, bases, trustDeletions, head)
   bases = await device.bases()
 
-  const pushed = await push(gh, device, link, tree, bases, pulled.held, head, trustDeletions || !link.head)
+  const tidy = trustDeletions || !link.head
+  const pushed = await push(gh, device, link, tree, bases, pulled.held, head, tidy, vault)
   if (pushed.retry) return { status: 'retry', conflicts: pulled.conflicts, head: pushed.head }
 
-  await fetchPhotos(gh, device, repo, tree)
-  return { status: pulled.held.size ? 'later' : 'done', conflicts: pulled.conflicts, head: pushed.head }
+  await fetchPhotos(gh, device, repo, tree, vault)
+  if (vault && full && tidy && !pulled.held.size) await sweep(device, vault)
+  return { status: pulled.held.size || pushed.more ? 'later' : 'done', conflicts: pulled.conflicts, head: pushed.head }
 }
 
 async function changedHere(device: Device, bases: Map<string, Base>): Promise<boolean> {
@@ -253,7 +263,8 @@ async function push(
   held: Set<string>,
   head: string,
   tidy: boolean,
-): Promise<{ retry: boolean; head: string }> {
+  vault: Vault | undefined,
+): Promise<{ retry: boolean; more?: boolean; head: string }> {
   const { repo, branch } = link
   const entries = device.entries()
   const onGitHub = new Set(tree.map((f) => f.path))
@@ -279,18 +290,32 @@ async function push(
 
   // Photos nobody shows any more, unless a file we can't read might use them.
   const unused: string[] = []
+  let stored: Map<string, number> | undefined
+  let more = false
   if (tidy && !held.size) {
-    const used = new Set<string>()
-    let bodies = ''
-    for (const e of entries.values())
-      if (isLive(e)) {
-        e.photos.forEach((p) => used.add(p))
-        if (e.body.includes('![')) bodies += e.body
+    const { used, bodies } = usedPhotos(entries)
+    let text = bodies
+    for (const f of tree) if (foreign.has(f.sha)) text += foreign.get(f.sha)
+    let moved = 0
+    for (const { path, sha } of tree) {
+      const name = OURS.exec(path)?.[1]
+      if (!name || text.includes(name)) continue
+      if (!used.has(name)) unused.push(path)
+      else if (vault && !more) {
+        // Move it: the copy here is only removed once the vault has the photo.
+        if (moved === PHOTOS_PER_COMMIT) more = true
+        else {
+          stored ??= await vault.list()
+          if (!stored.has(name)) {
+            const blob = (await device.photo(name)) ?? new Blob([await gh.blob(repo, sha)], { type: typeOf(name) })
+            if (!(await vault.put(name, blob))) break
+            stored.set(name, Date.now())
+          }
+          unused.push(path)
+          moved++
+          device.progress?.('Moving photos…')
+        }
       }
-    for (const f of tree) if (foreign.has(f.sha)) bodies += foreign.get(f.sha)
-    for (const p of onGitHub) {
-      const name = OURS.exec(p)?.[1]
-      if (name && !used.has(name) && !bodies.includes(name)) unused.push(p)
     }
   }
 
@@ -299,11 +324,22 @@ async function push(
   let sent = 0
   let batch: typeof puts = []
   let photos: string[] = []
+  const fresh = new Set<string>()
   const send = async (last: boolean) => {
     const changes: Change[] = []
     for (const name of photos) {
       const blob = await device.photo(name)
       if (!blob) continue
+      if (vault) {
+        stored ??= await vault.list()
+        const at = stored.get(name)
+        // For a restored entry, an old unused photo may be about to be swept: renew it.
+        if (at !== undefined && !(fresh.has(name) && Date.now() - at > DAY / 2)) continue
+        if (await vault.put(name, blob)) {
+          stored.set(name, Date.now())
+          continue
+        }
+      }
       changes.push({ path: `photos/${name}`, sha: await gh.upload(repo, blob) })
       onGitHub.add(`photos/${name}`)
     }
@@ -335,9 +371,10 @@ async function push(
       if (!(await send(false))) return { retry: true, head: at }
     batch.push(p)
     photos.push(...extra)
+    if (!bases.has(p.entry.id)) extra.forEach((n) => fresh.add(n))
   }
   if (batch.length || gone.length || unused.length) if (!(await send(true))) return { retry: true, head: at }
-  return { retry: false, head: at }
+  return { retry: false, more, head: at }
 }
 
 function describe(changed: number, deleted: number): string {
@@ -349,18 +386,47 @@ function describe(changed: number, deleted: number): string {
 
 // ---- Photos to this device, newest entries first ----
 
-async function fetchPhotos(gh: GitHub, device: Device, repo: string, tree: TreeItem[]) {
+const typeOf = (name: string) => (name.endsWith('.webp') ? 'image/webp' : name.endsWith('.png') ? 'image/png' : 'image/jpeg')
+
+function usedPhotos(entries: Map<string, Entry>) {
+  const used = new Set<string>()
+  let bodies = ''
+  for (const e of entries.values())
+    if (isLive(e)) {
+      e.photos.forEach((p) => used.add(p))
+      if (e.body.includes('![')) bodies += e.body
+    }
+  return { used, bodies }
+}
+
+/**
+ * Erase photos in the vault that no entry shows any more. New ones are left for a
+ * day: another device may have uploaded a photo and still be sending its entry.
+ */
+async function sweep(device: Device, vault: Vault) {
+  const stored = await vault.list()
+  const { used, bodies } = usedPhotos(device.entries())
+  for (const [name, at] of stored)
+    if (OURS.test(`photos/${name}`) && Date.now() - at > DAY && !used.has(name) && !bodies.includes(name)) await vault.remove(name)
+}
+
+async function fetchPhotos(gh: GitHub, device: Device, repo: string, tree: TreeItem[], vault?: Vault) {
   const have = await device.photoNames()
   const shas = new Map(tree.filter((f) => f.path.startsWith('photos/')).map((f) => [f.path.slice(7), f.sha]))
   const live = [...device.entries().values()].filter(isLive).sort((a, b) => (a.date < b.date ? 1 : -1))
-  const need = [...new Set(live.flatMap((e) => e.photos))].filter((n) => !have.has(n) && shas.has(n))
+  const need = [...new Set(live.flatMap((e) => e.photos))].filter((n) => !have.has(n) && (shas.has(n) || !lookedLately(n)))
   const total = need.length
   let done = 0
   const worker = async () => {
     for (let name = need.shift(); name; name = need.shift()) {
-      const type = name.endsWith('.webp') ? 'image/webp' : name.endsWith('.png') ? 'image/png' : 'image/jpeg'
-      const data = await gh.blob(repo, shas.get(name)!)
-      await device.addPhoto(name, new Blob([data], { type }))
+      const sha = shas.get(name)
+      const data = sha ? await gh.blob(repo, sha) : await vault?.get(name)
+      if (!data) {
+        absent.set(name, Date.now())
+        continue
+      }
+      absent.delete(name)
+      await device.addPhoto(name, new Blob([data], { type: typeOf(name) }))
       if (total > 5) device.progress?.(`Getting photo ${++done} of ${total}…`)
     }
   }

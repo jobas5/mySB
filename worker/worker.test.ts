@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import worker, { seal, unseal, type Env } from './index'
+import { MAX_TOTAL, type Bucket } from './photos'
 
 const env: Env = {
   GITHUB_CLIENT_ID: 'id',
@@ -68,4 +69,76 @@ test('signs out when the refresh is refused, but not when GitHub is down', async
   expect([out.status, jar(out)]).toEqual([401, { mysb_session: '' }])
   expect((await post('/auth/token', 'tampered.cookie')).status).toBe(401)
   expect((await worker.fetch(new Request(site + '/auth/login'), {})).headers.get('Location')).toBe('/#/settings/not-ready')
+})
+
+function fakeBucket() {
+  const files = new Map<string, { data: ArrayBuffer; type: string; size: number }>()
+  const bucket: Bucket = {
+    async get(k) {
+      const f = files.get(k)
+      return f ? { body: new Response(f.data).body, httpMetadata: { contentType: f.type } } : null
+    },
+    async put(k, v, o) {
+      const data = await new Response(v).arrayBuffer()
+      files.set(k, { data, type: o.httpMetadata.contentType, size: data.byteLength })
+    },
+    async delete(k) {
+      files.delete(k)
+    },
+    async list({ prefix = '', cursor = '0' }) {
+      const all = [...files].filter(([k]) => k.startsWith(prefix))
+      const at = Number(cursor)
+      return { objects: all.slice(at, at + 2).map(([key, f]) => ({ key, size: f.size, uploaded: new Date(5) })), truncated: at + 2 < all.length, cursor: String(at + 2) }
+    },
+  }
+  return { files, bucket }
+}
+
+test('photos are private to the owner', async () => {
+  const { files, bucket } = fakeBucket()
+  const mine: Env = { ...env, PHOTOS: bucket, PHOTO_OWNERS: '1,42' }
+  const as = async (user: number | undefined, until = Date.now() + 1e6) => `mysb_session=${await seal(mine, { access: 'a', until, user })}`
+  const call = async (method: string, path: string, cookie: string, headers: Record<string, string> = {}, body?: string) =>
+    worker.fetch(new Request(site + '/auth/photos/' + path, { method, body, headers: { Cookie: cookie, ...(method === 'GET' ? { 'Sec-Fetch-Site': 'same-origin' } : { Origin: site }), ...headers } }), mine)
+  const image = { 'Content-Type': 'image/webp', 'Content-Length': '4' }
+  const me = await as(42)
+
+  for (const n of ['a.webp', 'b.webp', 'c.webp']) expect((await call('PUT', '7/' + n, me, image, 'data')).status).toBe(200)
+  expect([...files.keys()]).toEqual(['42/7/a.webp', '42/7/b.webp', '42/7/c.webp'])
+  const got = await call('GET', '7/a.webp', me)
+  expect([await got.text(), got.headers.get('Content-Type'), got.headers.get('Cache-Control')]).toEqual(['data', 'image/webp', 'private, no-store'])
+  expect(await (await call('GET', '7', me)).json()).toEqual({ photos: [['a.webp', 5], ['b.webp', 5], ['c.webp', 5]] })
+
+  // Another owner sees only their own, and everyone else nothing.
+  expect((await call('GET', '7/a.webp', await as(1))).status).toBe(404)
+  expect((await call('GET', '7/a.webp', await as(2))).status).toBe(403)
+  expect((await call('GET', '7/a.webp', await as(undefined))).status).toBe(401)
+  expect((await call('GET', '7/a.webp', await as(42, Date.now() - 1))).status).toBe(401)
+  expect((await call('GET', '7/a.webp', 'x=y')).status).toBe(401)
+  expect((await call('GET', '7/a.webp', me, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403)
+  expect((await call('DELETE', '7/a.webp', me, { Origin: 'https://evil.example' })).status).toBe(403)
+
+  for (const bad of ['7/..%2F..%2F1%2Fx.webp', '7/a.html', 'x/a.webp', '7/a.webp/b'])
+    expect((await call('PUT', bad, me, image, 'data')).status, bad).toBeGreaterThanOrEqual(400)
+  expect((await call('PUT', '7/d.webp', me, { ...image, 'Content-Type': 'text/html' }, 'data')).status).toBe(415)
+  expect((await call('PUT', '7/d.webp', me, { ...image, 'Content-Length': '99999999' }, 'data')).status).toBe(413)
+  files.get('42/7/a.webp')!.size = MAX_TOTAL
+  expect((await call('PUT', '7/d.webp', me, image, 'data')).status).toBe(507)
+  expect(files.size).toBe(3)
+  await call('DELETE', '7/a.webp', me)
+  expect(files.size).toBe(2)
+})
+
+test('an older session learns who it belongs to', async () => {
+  const mine: Env = { ...env, PHOTOS: fakeBucket().bucket, PHOTO_OWNERS: '42' }
+  const session = await seal(mine, { access: 'a1', until: Date.now() + 1e7, refresh: 'r1' })
+  const ask = (e: Env) => worker.fetch(new Request(site + '/auth/token', { method: 'POST', headers: { Origin: site, Cookie: `mysb_session=${session}` } }), e)
+  github({ id: 42 })
+  const r = await ask(mine)
+  expect(await r.json()).toMatchObject({ token: 'a1', photos: true })
+  expect(await unseal(mine, jar(r).mysb_session)).toMatchObject({ user: 42, refresh: 'r1' })
+  expect(await (await ask({ ...mine, PHOTO_OWNERS: '4' })).json()).toMatchObject({ photos: false })
+  expect(await (await ask(env)).json()).toMatchObject({ photos: false })
+  github({}, 500)
+  expect((await ask(mine)).status).toBe(502)
 })

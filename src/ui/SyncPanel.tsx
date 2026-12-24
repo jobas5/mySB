@@ -26,9 +26,9 @@ export function ago(ms: number, now = Date.now()) {
 export function SyncLine() {
   const s = useSync()
   if (!s.link) return null
-  const text = s.busy ? 'Syncing…' : s.problem === 'offline' ? 'Offline' : s.problem ? 'Sync needs attention' : s.link.syncedAt ? `Synced ${ago(s.link.syncedAt)}` : 'Not synced yet'
+  const text = s.progress ? 'Syncing…' : s.problem === 'offline' ? 'Offline' : s.problem ? 'Sync needs attention' : s.link.syncedAt ? `Synced ${ago(s.link.syncedAt)}` : 'Not synced yet'
   return (
-    <a className="syncline" href="#/settings" data-problem={(!s.busy && s.problem && s.problem !== 'offline') || undefined}>
+    <a className="syncline" href="#/settings" data-problem={(!s.progress && s.problem && s.problem !== 'offline') || undefined}>
       <span>{text}</span>
     </a>
   )
@@ -61,7 +61,7 @@ export function SyncPanel({ note }: { note: string }) {
   }, [note])
   useEffect(() => {
     if (!s.link) void check()
-    else if (message === 'connected') void run()
+    else if (message === 'connected') void run(true)
   }, [!s.link])
 
   const signIn = (
@@ -79,22 +79,22 @@ export function SyncPanel({ note }: { note: string }) {
           <a href={`https://github.com/${s.link.repo}`} target="_blank" rel="noreferrer">
             {s.link.repo}
           </a>
-          , a private repository only you control.
+          , your private repository.{s.vault && ' Photos are kept in your Cloudflare storage.'}
         </p>
-        <p role="status" className={s.problem && s.problem !== 'offline' && !s.busy ? 'warn' : undefined}>
-          {s.busy ? (s.progress ?? 'Syncing…') : s.problem ? problems[s.problem] : s.link.syncedAt ? `Last synced ${ago(s.link.syncedAt)}.` : 'Not synced yet.'}
+        <p role="status" className={s.problem && s.problem !== 'offline' && !s.progress ? 'warn' : undefined}>
+          {s.progress ? s.progress : s.problem ? problems[s.problem] : s.link.syncedAt ? `Last synced ${ago(s.link.syncedAt)}.` : 'Not synced yet.'}
         </p>
-        {s.problem === 'failed' && s.detail && !s.busy && <p>{s.detail}</p>}
+        {s.problem === 'failed' && s.detail && !s.progress && <p>{s.detail}</p>}
         <div className="actions">
           {s.problem === 'signed-out' ? (
             signIn
           ) : (
-            <button className="primary" disabled={s.busy} onClick={() => void run()}>
+            <button className="primary" disabled={!!s.progress} onClick={() => void run(true)}>
               Sync now
             </button>
           )}
           <button
-            disabled={s.busy}
+            disabled={!!s.progress}
             onClick={() => void disconnect().then(() => setStep('login'), (err) => failed(err, 'mySB couldn’t disconnect.'))}
           >
             Disconnect
