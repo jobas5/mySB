@@ -1,5 +1,5 @@
 // Photo storage outside the repository, for people whose copy of mySB has it.
-import { SyncError } from './github'
+import { request, SyncError } from './github'
 
 export interface Vault {
   /** Every stored photo and when it was uploaded. */
@@ -21,12 +21,7 @@ export class WorkerVault implements Vault {
   private async send(name = '', init: RequestInit = {}, ok: number[] = []): Promise<Response> {
     await this.signIn(false)
     for (let tries = 0; ; tries++) {
-      let res: Response
-      try {
-        res = await this.http(`/auth/photos/${this.repoId}${name && '/' + encodeURIComponent(name)}`, { cache: 'no-store', ...init })
-      } catch {
-        throw new SyncError('offline')
-      }
+      const res = await request(this.http, `/auth/photos/${this.repoId}${name && '/' + encodeURIComponent(name)}`, { cache: 'no-store', ...init }, 120_000)
       if (res.ok || ok.includes(res.status)) return res
       if (res.status === 401 && tries === 0) {
         await this.signIn(true)

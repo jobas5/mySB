@@ -391,3 +391,12 @@ test('the vault is cleaned up late and never of photos in use', async () => {
   await mac.sync(true)
   expect([...vault.files.keys()]).toEqual([other])
 })
+
+test('an answer that never comes, or stops halfway, ends the sync instead of blocking it', async () => {
+  const never = () => new Promise<Response>(() => {})
+  const halfway = async () => new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([123])) }))
+  for (const http of [never, halfway]) {
+    const slow = new GitHub(async () => 't', http as typeof fetch, 'https://x', 30)
+    await expect(slow.user()).rejects.toMatchObject({ problem: 'offline' })
+  }
+})

@@ -12,6 +12,34 @@ export class SyncError extends Error {
   }
 }
 
+/**
+ * A request that always ends. Without a limit, one lost answer would keep a sync
+ * waiting forever, and every later sync waits for that one. The whole answer is
+ * read here, because a connection can also stall halfway.
+ */
+export async function request(http: typeof fetch, url: string, init: RequestInit, limit: number): Promise<Response> {
+  const stop = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => {
+      stop.abort()
+      no(new SyncError('offline'))
+    }, limit)
+  })
+  const answer = async () => {
+    const res = await http(url, { ...init, signal: stop.signal })
+    const body = await res.blob()
+    return new Response([204, 205, 304].includes(res.status) ? null : body, { status: res.status, headers: res.headers })
+  }
+  try {
+    return await Promise.race([answer(), late])
+  } catch {
+    throw new SyncError('offline')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export interface Repo {
   id: number
   full_name: string
@@ -33,15 +61,17 @@ export class GitHub {
     private token: TokenSource,
     private http: typeof fetch = (...a) => fetch(...a),
     private base = 'https://api.github.com',
+    private limit = 60_000,
   ) {}
 
   /** Sends one request. `ok` lists the error statuses the caller handles itself. */
   private async send(path: string, init: { method?: string; body?: unknown; ok?: number[]; raw?: boolean } = {}): Promise<Response> {
     let token = await this.token()
     for (let tries = 0; ; tries++) {
-      let res: Response
-      try {
-        res = await this.http(this.base + path, {
+      const res = await request(
+        this.http,
+        this.base + path,
+        {
           method: init.method ?? 'GET',
           // Always ask GitHub whether a cached answer is still current.
           cache: init.method ? 'no-store' : 'no-cache',
@@ -52,10 +82,10 @@ export class GitHub {
             ...(init.body ? { 'Content-Type': 'application/json' } : {}),
           },
           body: init.body ? JSON.stringify(init.body) : undefined,
-        })
-      } catch {
-        throw new SyncError('offline')
-      }
+        },
+        // Photos and large commits take longer on a slow connection.
+        init.raw || init.body ? this.limit * 2 : this.limit,
+      )
       if (res.ok || init.ok?.includes(res.status)) return res
       if (res.status === 401 && tries === 0) {
         token = await this.token(token)
