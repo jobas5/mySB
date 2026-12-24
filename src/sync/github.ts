@@ -13,6 +13,7 @@ export class SyncError extends Error {
 }
 
 export interface Repo {
+  id: number
   full_name: string
   default_branch: string
   private: boolean
@@ -92,7 +93,7 @@ export class GitHub {
     for (const i of installations)
       for (let page = 1; ; page++) {
         const { repositories } = await this.json<{ repositories: Repo[] }>(`/user/installations/${i.id}/repositories?per_page=100&page=${page}`)
-        out.push(...repositories.map(({ full_name, default_branch, private: p }) => ({ full_name, default_branch, private: p })))
+        out.push(...repositories.map(({ id, full_name, default_branch, private: p }) => ({ id, full_name, default_branch, private: p })))
         if (repositories.length < 100) break
       }
     return out

@@ -8,6 +8,16 @@
     "binding": "ASSETS",
     "run_worker_first": ["/auth/*"]
   },
+  "routes": [{ "pattern": "mysb.jobas.ai.id", "custom_domain": true }],
+  // The first address keeps working and points people to the new one.
+  "workers_dev": true,
+  "vars": {
+    "HOME_URL": "https://mysb.jobas.ai.id",
+    // GitHub user ids whose photos go to the bucket below. Everyone else's stay in
+    // their own repository.
+    "PHOTO_OWNERS": "101352388"
+  },
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "mysb-photos" }],
   // The login service handles tokens, so its requests are not logged.
   "observability": { "enabled": false }
 }

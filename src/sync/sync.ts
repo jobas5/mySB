@@ -7,13 +7,19 @@ import { flushAll } from '../ui/hooks'
 import { toast } from '../ui/toast'
 import { sync, type Device } from './engine'
 import { GitHub, SyncError, type Problem, type Repo } from './github'
+import { WorkerVault } from './vault'
 
 export interface SyncState {
   link?: Link
   busy: boolean
+  /** What to show. A quick look that finds nothing new stays silent. */
   progress?: string
   problem?: Problem
   detail?: string
+  /** Photos are kept in the owner's own storage instead of the repository. */
+  vault?: boolean
+  /** The main address, if this copy was opened at another one. */
+  home?: string
 }
 
 let state: SyncState = { busy: false }
@@ -30,7 +36,7 @@ export const useSync = () =>
 
 // ---- Login ----
 
-let access: { token: string; until: number; app: string } | undefined
+let access: { token: string; until: number; app: string; photos?: boolean; home?: string } | undefined
 
 async function login(stale?: string): Promise<NonNullable<typeof access>> {
   const good = () => access && access.token !== stale && access.until - Date.now() > 60_000
@@ -48,6 +54,8 @@ async function login(stale?: string): Promise<NonNullable<typeof access>> {
     if (res.status === 502) throw new SyncError('offline')
     if (!res.ok || !res.headers.get('Content-Type')?.includes('json')) throw new SyncError('not-ready')
     access = (await res.json()) as NonNullable<typeof access>
+    const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+    set({ vault: !!access.photos, home: access.home && access.home !== location.origin && !local ? access.home : undefined })
     return access
   })
 }
@@ -69,14 +77,14 @@ export async function account(): Promise<Account> {
 // ---- Connection ----
 
 export async function connect(repo: Repo) {
-  const link: Link = { repo: repo.full_name, branch: repo.default_branch }
+  const link: Link = { repo: repo.full_name, repoId: repo.id, branch: repo.default_branch }
   const tx = (await db()).transaction(['base', 'meta'], 'readwrite')
   void tx.objectStore('base').clear()
   void tx.objectStore('meta').put(link, 'link')
   await tx.done
   full = true
   set({ link, problem: undefined, detail: undefined })
-  await run()
+  await run(true)
 }
 
 /** Stops syncing. Entries stay on this device and on GitHub. */
@@ -142,19 +150,30 @@ function poke(delay: number) {
   timer = setTimeout(() => void run(), at - Date.now())
 }
 
-export async function run(): Promise<void> {
+export async function run(asked = false): Promise<void> {
+  if (asked) set({ progress: 'Syncing…' })
   clearTimeout(timer)
   timer = undefined
   due = Infinity
   if (state.busy) return
   await navigator.locks.request('mysb-sync', { ifAvailable: true }, async (lock) => {
     const link = await (await db()).get('meta', 'link')
-    set({ link })
-    if (!link) return
-    if (!lock) return poke(5000)
-    set({ busy: true, progress: undefined })
+    if (!link || !lock) {
+      set({ link, progress: undefined })
+      if (link) poke(5000)
+      return
+    }
+    set({ link, busy: true })
     try {
-      const r = await sync(github, device(link), link, full)
+      let vault: WorkerVault | undefined
+      if ((await login()).photos) {
+        if (!link.repoId) {
+          link.repoId = (await github.repo(link.repo)).id
+          await (await db()).put('meta', link, 'link')
+        }
+        vault = new WorkerVault(link.repoId, (again) => login(again ? access?.token : undefined))
+      }
+      const r = await sync(github, device(link), link, full, vault)
       full = !r.done
       const syncedAt = Date.now()
       const d = await db()
@@ -190,6 +209,17 @@ export async function startSync() {
     // Send the latest words before a phone puts the app to sleep.
     if (state.link && (document.visibilityState === 'visible' || due < Infinity)) void run()
   })
-  setInterval(() => document.visibilityState === 'visible' && navigator.onLine && poke(0), 60_000)
+
+  // Look for entries from other devices often while someone is here, and less
+  // often when the window is just left open.
+  let used = Date.now()
+  let looked = Date.now()
+  for (const ev of ['pointerdown', 'keydown', 'focus']) addEventListener(ev, () => (used = Date.now()), { passive: true })
+  setInterval(() => {
+    const wait = Date.now() - used < 10 * 60_000 ? 15_000 : 60_000
+    if (document.visibilityState !== 'visible' || !navigator.onLine || Date.now() - looked < wait - 500) return
+    looked = Date.now()
+    poke(0)
+  }, 15_000)
   if (state.link) void run()
 }

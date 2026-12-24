@@ -80,6 +80,8 @@ main { padding: 32px 32px 80px; min-width: 0; }
 .nav a[data-problem] { position: relative; }
 .nav a[data-problem]::after { content: ''; width: 9px; height: 9px; border-radius: 9px; background: var(--danger); margin-left: auto; }
 
+.moved { max-width: 640px; margin: 0 auto 20px; padding: 12px 18px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); }
+
 /* Cards */
 .card { position: relative; background: var(--card); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; }
 .card .cover { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
@@ -213,6 +215,12 @@ aside li small { display: block; }
 .trash small { display: block; }
 .trash button { padding: 7px 12px; font-size: 0.875rem; }
 .ask { border: 0; border-radius: 20px; padding: 24px; max-width: min(400px, calc(100vw - 32px)); background: var(--card); color: var(--ink); }
+.ask.wide { max-width: min(480px, calc(100vw - 32px)); }
+.picks { max-height: 40vh; overflow-y: auto; margin-bottom: 14px; }
+.picks label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; }
+.picks input { margin-top: 4px; }
+.picks span { min-width: 0; overflow-wrap: anywhere; }
+.picks small { display: block; color: var(--quiet); }
 .ask::backdrop { background: #0f0a1f80; }
 .ask h2 { font-size: 1.1875rem; margin-bottom: 8px; }
 .ask p { color: var(--quiet); margin-bottom: 14px; }

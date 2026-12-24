@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { exportZip, importZip } from '../lib/backup'
+import { exportZip, importZip, readImport, saveApple, type AppleImport } from '../lib/backup'
 import { purge, restore } from '../lib/store'
 import { localStamp, type Entry } from '../lib/types'
 import { formatDay } from './Card'
@@ -11,13 +11,16 @@ import { failed, toast } from './toast'
 const many = (n: number, one: string, more: string) => `${n.toLocaleString('en')} ${n === 1 ? one : more}`
 
 export function Settings({ note }: { note: string }) {
-  const { link } = useSync()
+  const { link, vault } = useSync()
   const { journal, pages, deleted } = useStore()
   const [safe, setSafe] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState<Entry[]>()
+  const [apple, setApple] = useState<AppleImport>()
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   const file = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
+  const appleDialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     void navigator.storage?.persisted?.().then(setSafe)
@@ -25,6 +28,9 @@ export function Settings({ note }: { note: string }) {
   useEffect(() => {
     if (sure) dialog.current?.showModal()
   }, [sure])
+  useEffect(() => {
+    if (apple) appleDialog.current?.showModal()
+  }, [apple])
 
   async function exportAll() {
     setBusy(true)
@@ -45,7 +51,17 @@ export function Settings({ note }: { note: string }) {
     if (!f) return
     setBusy(true)
     try {
-      const r = await importZip(f)
+      const read = await readImport(f)
+      if ('apple' in read) {
+        const a = read.apple
+        if (a.entries.length) {
+          setPicked(new Set(a.entries.filter((e) => !e.secret).map((e) => e.entry.id)))
+          setApple(a)
+        } else toast(`Nothing new. ${many(a.known, 'entry is', 'entries are')} already here or in Recently Deleted.`, { stay: true })
+        setBusy(false)
+        return
+      }
+      const r = await importZip(read.backup)
       const skipped = r.skippedFiles ? ` ${many(r.skippedFiles, 'file wasn’t', 'files weren’t')} recognized.` : ''
       toast(`Added ${r.added}, updated ${r.updated}, already here ${r.unchanged}.${skipped}`, { stay: true })
     } catch (err) {
@@ -53,6 +69,24 @@ export function Settings({ note }: { note: string }) {
     }
     setBusy(false)
   }
+
+  async function importApple(a: AppleImport) {
+    setBusy(true)
+    try {
+      const r = await saveApple(a, picked)
+      const left = a.entries.length - r.added
+      const days = [...new Set(r.lost)].map((d) => formatDay(d, true)).join('; ')
+      toast(
+        `Added ${many(r.added, 'entry', 'entries')}.${left ? ` Left out ${left}.` : ''}${r.lost.length ? ` ${many(r.lost.length, 'video or attachment', 'videos or attachments')} couldn’t be added (${days}).` : ''}${a.unreadable ? ` ${many(a.unreadable, 'file', 'files')} couldn’t be read.` : ''}`,
+        { stay: true },
+      )
+    } catch (err) {
+      failed(err, 'Nothing was imported.')
+    }
+    setBusy(false)
+  }
+
+  const secrets = apple?.entries.filter((e) => e.secret) ?? []
 
   return (
     <div className="column">
@@ -68,14 +102,15 @@ export function Settings({ note }: { note: string }) {
       </section>
       <SyncPanel note={note} />
       <section className="panel">
-        <h2>Backup</h2>
+        <h2>Backup and import</h2>
         <p>A backup is a zip of Markdown files and photos. You can also open the unzipped folder in Obsidian.</p>
+        <p>To bring in Apple Journal, export your entries there, right-click the exported folder in Finder, choose Compress, and import the zip.</p>
         <div className="actions">
           <button className="primary" disabled={busy || !(journal.length + pages.size)} onClick={exportAll}>
             Export backup
           </button>
           <button disabled={busy} onClick={() => file.current?.click()}>
-            Import backup
+            Import
           </button>
           <input
             ref={file}
@@ -113,12 +148,58 @@ export function Settings({ note }: { note: string }) {
           </button>
         )}
       </section>
+      {apple && (
+        <dialog ref={appleDialog} className="ask wide" onClose={() => setApple(undefined)} aria-labelledby="apple">
+          <h2 id="apple">Import {many(apple.entries.length, 'entry', 'entries')} from Apple Journal?</h2>
+          {apple.known > 0 && <p>{many(apple.known, 'entry is', 'entries are')} already here and won’t change.</p>}
+          {apple.heic > 0 && (
+            <p>
+              <strong>{many(apple.heic, 'photo', 'photos')} won’t be added,</strong> because this browser can’t open Apple’s HEIC format. To keep them, cancel and import in Safari on your Mac.
+            </p>
+          )}
+          {secrets.length > 0 && (
+            <>
+              <p>
+                {many(secrets.length, 'entry mentions', 'entries mention')} a password, code or account. Entries aren’t encrypted{link ? ', and GitHub keeps old versions even after you delete them' : ''}. Select the ones you want to import anyway.
+              </p>
+              <ul className="picks">
+                {secrets.map(({ entry: e }) => (
+                  <li key={e.id}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={picked.has(e.id)}
+                        onChange={(ev) => {
+                          const next = new Set(picked)
+                          if (ev.target.checked) next.add(e.id)
+                          else next.delete(e.id)
+                          setPicked(next)
+                        }}
+                      />
+                      <span>
+                        {e.title || 'Untitled'}
+                        <small>{formatDay(e.date, true)}</small>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <form method="dialog" className="actions">
+            <button>Cancel</button>
+            <button className="primary" disabled={!picked.size} onClick={() => void importApple(apple)}>
+              Import {picked.size}
+            </button>
+          </form>
+        </dialog>
+      )}
       {sure && (
         <dialog ref={dialog} className="ask" onClose={() => setSure(undefined)} aria-labelledby="ask">
           <h2 id="ask">Delete {sure.length === 1 ? 'this' : `these ${sure.length} items`} for good?</h2>
           <p>
             {link
-              ? 'The text and photos are erased from this device and removed from your repository. GitHub still keeps earlier versions in the repository’s history.'
+              ? `The text and photos are erased from this device and removed from your repository. GitHub still keeps earlier versions in the repository’s history.${vault ? ' Photos in your Cloudflare storage are erased a day or more after they were added.' : ''}`
               : 'The text and photos are erased from this device.'}{' '}
             You can’t undo this.
           </p>

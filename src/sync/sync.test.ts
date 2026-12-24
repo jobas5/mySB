@@ -6,6 +6,7 @@ import { sync, type Device } from './engine'
 import { FakeGitHub } from './fake-github'
 import { blobSha, GitHub, SyncError } from './github'
 import { mergeText } from './merge'
+import type { Vault } from './vault'
 
 class Phone implements Device {
   all = new Map<string, Entry>()
@@ -33,7 +34,8 @@ class Phone implements Device {
   addPhoto = async (n: string, b: Blob) => void this.pics.set(n, b)
 
   gh = () => new GitHub(async () => 't', this.hub.fetch)
-  sync = (full = false) => sync(this.gh(), this, this.link, full)
+  vault?: Vault
+  sync = (full = false) => sync(this.gh(), this, this.link, full, this.vault)
   write(id: string, patch: Partial<Entry>) {
     const now = Date.now()
     const old = this.all.get(id) ?? { ...blankEntry(id), date: '2026-12-24T09:00', createdAt: now }
@@ -303,4 +305,89 @@ test('problems are named', async () => {
   expect(await say(new Response('{}', { status: 404 }))).toEqual(['no-access', 0])
   expect(await say(new Response('{}', { status: 403, headers: { 'retry-after': '30' } }))).toEqual(['slow-down', 30000])
   expect(await say(new Response('{}', { status: 403 }))).toEqual(['no-access', 0])
+})
+
+class FakeVault implements Vault {
+  files = new Map<string, { blob: Blob; at: number }>()
+  full = false
+  puts = 0
+  list = async () => new Map([...this.files].map(([n, f]) => [n, f.at]))
+  get = async (n: string) => this.files.get(n)?.blob
+  async put(n: string, blob: Blob) {
+    this.puts++
+    if (!this.full) this.files.set(n, { blob, at: Date.now() })
+    return !this.full
+  }
+  remove = async (n: string) => void this.files.delete(n)
+  age = (n: string) => (this.files.get(n)!.at = 0)
+}
+const photosOnGitHub = () => [...hub.files().keys()].filter((p) => p.startsWith('photos/'))
+
+test('with a vault, photos travel through it and not through GitHub', async () => {
+  const vault = (mac.vault = phone.vault = new FakeVault())
+  phone.pics.set(PIC, new Blob(['pixels']))
+  phone.write('a', { body: 'x', photos: [PIC] })
+  await settle()
+  expect(await mac.pics.get(PIC)?.text()).toBe('pixels')
+  expect([photosOnGitHub(), vault.files.size]).toEqual([[], 1])
+  phone.write('a', { body: 'y' })
+  await settle()
+  expect(vault.puts).toBe(1)
+})
+
+test('photos already on GitHub move to the vault, many at a time', async () => {
+  const name = (i: number) => PIC.replace('1111', String(1000 + i))
+  for (let i = 0; i < 45; i++) {
+    mac.pics.set(name(i), new Blob([`${i}`]))
+    mac.write(`e${i}`, { body: `${i}`, photos: [name(i)] })
+  }
+  await mac.sync()
+  expect(photosOnGitHub()).toHaveLength(45)
+  // The phone moves them without having them, and a lost connection does no harm.
+  const vault = (phone.vault = mac.vault = new FakeVault())
+  let n = 0
+  hub.fail = (path) => (path === '/git/trees' && ++n === 1 ? new Response('{}', { status: 400 }) : undefined)
+  await phone.sync(true).catch(() => {})
+  expect(photosOnGitHub()).toHaveLength(45)
+  hub.fail = undefined
+  for (let i = 0; i < 4; i++) await phone.sync(true)
+  await settle()
+  expect([photosOnGitHub(), vault.files.size, phone.pics.size]).toEqual([[], 45, 45])
+  expect(await phone.pics.get(name(7))?.text()).toBe('7')
+})
+
+test('a full vault leaves photos on GitHub', async () => {
+  const vault = (mac.vault = phone.vault = new FakeVault())
+  vault.full = true
+  mac.pics.set(PIC, new Blob(['p']))
+  mac.write('a', { photos: [PIC] })
+  await settle()
+  await mac.sync(true)
+  expect(photosOnGitHub()).toHaveLength(1)
+  expect(phone.pics.has(PIC)).toBe(true)
+})
+
+test('the vault is cleaned up late and never of photos in use', async () => {
+  const vault = (mac.vault = phone.vault = new FakeVault())
+  mac.pics.set(PIC, new Blob(['p']))
+  mac.write('a', { photos: [PIC] })
+  await settle()
+  vault.age(PIC)
+  await mac.sync(true)
+  expect(vault.files.size).toBe(1)
+  // Just uploaded by a device that hasn't sent its entry yet.
+  const other = PIC.replace('1111', '9999')
+  await vault.put(other, new Blob(['q']))
+  mac.write('a', { deletedAt: 5 })
+  // Restored on the phone right before the Mac cleans up.
+  await settle()
+  phone.write('a', { deletedAt: undefined })
+  await phone.sync()
+  await mac.sync(true)
+  expect(vault.files.size).toBe(2)
+  mac.write('a', { deletedAt: 5 })
+  await settle()
+  vault.age(PIC)
+  await mac.sync(true)
+  expect([...vault.files.keys()]).toEqual([other])
 })

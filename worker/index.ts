@@ -1,7 +1,8 @@
-// Login only. The Worker swaps GitHub's one-time code for a token, because that
-// needs the app's secret. Journal text goes straight from the browser to GitHub
-// and never passes through here. Nothing is stored: each person's session is an
-// encrypted cookie in their own browser.
+// Login, and photos for the owner of this copy. The Worker swaps GitHub's one-time
+// code for a token, because that needs the app's secret. Journal text goes straight
+// from the browser to GitHub and never passes through here. No sessions are stored:
+// each person's session is an encrypted cookie in their own browser.
+import { photos, type Bucket } from './photos'
 
 export interface Env {
   ASSETS?: { fetch(req: Request): Promise<Response> }
@@ -10,6 +11,12 @@ export interface Env {
   GITHUB_APP_SLUG?: string
   /** 32 random bytes, base64. */
   SESSION_KEY?: string
+  /** Private storage for the photos of the people in PHOTO_OWNERS. */
+  PHOTOS?: Bucket
+  /** GitHub user ids, separated by commas. */
+  PHOTO_OWNERS?: string
+  /** The main address of this copy. Other addresses ask people to move there. */
+  HOME_URL?: string
 }
 
 interface Session {
@@ -17,6 +24,8 @@ interface Session {
   /** When the access token ends, in ms. */
   until: number
   refresh?: string
+  /** GitHub user id. */
+  user?: number
 }
 
 const TOKEN_URL = 'https://github.com/login/oauth/access_token'
@@ -92,9 +101,32 @@ async function askGitHub(env: Env, params: Record<string, string>): Promise<Sess
   }
 }
 
+async function whoIs(access: string): Promise<number | undefined> {
+  try {
+    const res = await fetch('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${access}`, Accept: 'application/vnd.github+json', 'User-Agent': 'mySB' },
+    })
+    return res.ok ? ((await res.json()) as { id: number }).id : undefined
+  } catch {
+    return
+  }
+}
+
+const ownsPhotos = (env: Env, user: number | undefined) => !!env.PHOTOS && !!user && (env.PHOTO_OWNERS ?? '').split(',').includes(String(user))
+
 async function auth(req: Request, env: Env, url: URL): Promise<Response> {
   const ready = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_APP_SLUG && env.SESSION_KEY)
   const callback = `${url.origin}/auth/callback`
+
+  if (url.pathname.startsWith('/auth/photos/')) {
+    // Browsers leave Origin out of plain reads, and say where those come from instead.
+    const own = req.method === 'GET' ? req.headers.get('Sec-Fetch-Site') === 'same-origin' : req.headers.get('Origin') === url.origin
+    if (!own) return reply({ error: 'forbidden' }, 403)
+    const s = ready ? await unseal<Session>(env, cookie(req, 'mysb_session')) : undefined
+    if (!s || s.until < Date.now() || !s.user) return reply({ error: 'signed_out' }, 401)
+    if (!ownsPhotos(env, s.user)) return reply({ error: 'forbidden' }, 403)
+    return photos(req, env.PHOTOS!, s.user, url.pathname.slice('/auth/photos/'.length))
+  }
 
   if (req.method === 'GET') {
     switch (url.pathname) {
@@ -138,12 +170,28 @@ async function auth(req: Request, env: Env, url: URL): Promise<Response> {
         const s = await unseal<Session>(env, cookie(req, 'mysb_session'))
         if (!s) return reply({ error: 'signed_out' }, 401)
         const { stale } = (await req.json().catch(() => ({}))) as { stale?: string }
-        const answer = (x: Session) => ({ token: x.access, until: x.until, app: env.GITHUB_APP_SLUG })
-        if (s.until - Date.now() > 120_000 && s.access !== stale) return reply(answer(s))
+        const answer = (x: Session) => ({
+          token: x.access,
+          until: x.until,
+          app: env.GITHUB_APP_SLUG,
+          photos: ownsPhotos(env, x.user),
+          home: env.HOME_URL,
+        })
+        const keep = async (x: Session) => [setCookie(url, 'mysb_session', await seal(env, x), HALF_YEAR)]
+        if (s.until - Date.now() > 120_000 && s.access !== stale) {
+          if (s.user || !env.PHOTOS) return reply(answer(s))
+          const user = await whoIs(s.access)
+          // Guessing "no storage" here would send photos to the wrong place.
+          if (!user) return reply({ error: 'github_down' }, 502)
+          return reply(answer({ ...s, user }), 200, await keep({ ...s, user }))
+        }
         const next = s.refresh ? await askGitHub(env, { grant_type: 'refresh_token', refresh_token: s.refresh }) : 'refused'
         if (next === 'down') return reply({ error: 'github_down' }, 502)
         if (next === 'refused') return reply({ error: 'signed_out' }, 401, [setCookie(url, 'mysb_session', '', 0)])
-        return reply(answer(next), 200, [setCookie(url, 'mysb_session', await seal(env, next), HALF_YEAR)])
+        next.user = s.user ?? (env.PHOTOS && (await whoIs(next.access)))
+        // The old refresh token is used up, so the new session is kept in any case.
+        if (env.PHOTOS && !next.user) return reply({ error: 'github_down' }, 502, await keep(next))
+        return reply(answer(next), 200, await keep(next))
       }
       case '/auth/logout':
         return reply({ ok: true }, 200, [setCookie(url, 'mysb_session', '', 0)])
