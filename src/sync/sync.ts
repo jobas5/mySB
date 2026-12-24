@@ -78,6 +78,7 @@ export async function connect(repo: Repo) {
   void tx.objectStore('meta').put(link, 'link')
   await tx.done
   full = true
+  unsure.clear()
   set({ link, problem: undefined, detail: undefined })
   await run(true)
 }
@@ -97,7 +98,10 @@ export async function disconnect() {
 
 // ---- Device ----
 
+const unsure: Device['unsure'] = new Map()
+
 const device = (link: Link): Device => ({
+  unsure,
   entries: () => getSnapshot().all,
   flush: flushAll,
   save,

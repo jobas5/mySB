@@ -24,6 +24,11 @@ export interface Device {
   photoNames(): Promise<Set<string>>
   photo(name: string): Promise<Blob | undefined>
   addPhoto(name: string, blob: Blob): Promise<void>
+  /**
+   * Versions sent without hearing back, by entry id. If GitHub turns out to have
+   * one, it's this device's own earlier text and not someone else's edit.
+   */
+  unsure: Map<string, Set<string>>
   progress?(text: string): void
 }
 
@@ -183,7 +188,8 @@ async function pull(gh: GitHub, device: Device, repo: string, tree: TreeItem[], 
     const mine = before.get(id)
     const base = bases.get(id)
     const next = await agreed(r)
-    if (!isLive(mine)) steps.push({ id, save: [r.entry], base: next })
+    if (device.unsure.get(id)?.has(r.sha)) steps.push({ id, save: [], base: next })
+    else if (!isLive(mine)) steps.push({ id, save: [r.entry], base: next })
     else {
       const hash = await hashOf(mine)
       if (hash === next.hash) steps.push({ id, save: [], base: next })
@@ -221,6 +227,7 @@ async function pull(gh: GitHub, device: Device, repo: string, tree: TreeItem[], 
     safe.filter((s) => s.forget).map((s) => s.id),
     head,
   )
+  for (const s of safe) device.unsure.delete(s.id)
   return { held, conflicts: safe.filter((s) => s.conflict).length }
 }
 
@@ -348,6 +355,7 @@ async function push(
     const removed = new Set(batch.flatMap((p) => p.old ?? []))
     if (last) for (const x of [...gone.map((b) => b.path), ...unused]) removed.add(x)
     for (const path of removed) if (onGitHub.has(path) && !writes.has(path)) changes.push({ path, sha: null })
+    for (const { base } of batch) device.unsure.set(base.id, (device.unsure.get(base.id) ?? new Set()).add(base.sha))
     if (changes.length) {
       const next = await gh.commit(repo, branch, at, describe(batch.length, last ? gone.length : 0), changes)
       if (!next) return false
@@ -358,6 +366,7 @@ async function push(
       last ? gone.map((b) => b.id) : [],
       at,
     )
+    for (const { base } of batch) device.unsure.delete(base.id)
     sent += batch.length
     if (puts.length > FILES_PER_COMMIT || sent < puts.length) device.progress?.(`Sent ${sent} of ${puts.length} entries…`)
     batch = []

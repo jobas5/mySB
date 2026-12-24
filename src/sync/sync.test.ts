@@ -12,6 +12,7 @@ class Phone implements Device {
   all = new Map<string, Entry>()
   base = new Map<string, Base>()
   pics = new Map<string, Blob>()
+  unsure = new Map<string, Set<string>>()
   link: Link = { repo: 'me/journal', branch: 'main' }
   onFlush?: () => void
   constructor(private hub: FakeGitHub) {}
@@ -399,4 +400,40 @@ test('an answer that never comes, or stops halfway, ends the sync instead of blo
     const slow = new GitHub(async () => 't', http as typeof fetch, 'https://x', 30)
     await expect(slow.user()).rejects.toMatchObject({ problem: 'offline' })
   }
+})
+
+test('changes that arrive although the answer is lost are recognized as our own', async () => {
+  for (const id of ['more', 'back', 'gone', 'same']) mac.write(id, { body: `${id} one` })
+  await settle()
+  for (const id of ['more', 'back', 'gone', 'same', 'new']) mac.write(id, { body: `${id} two` })
+  // GitHub moves the branch, but the Mac never hears about it.
+  let lost = 0
+  const deaf = (async (url: string, init?: RequestInit) => {
+    const res = await hub.fetch(url, init)
+    if (init?.method === 'PATCH' && ++lost === 1) throw new TypeError('connection lost')
+    return res
+  }) as typeof fetch
+  await expect(sync(new GitHub(async () => 't', deaf), mac, mac.link, false)).rejects.toMatchObject({ problem: 'offline' })
+  expect(hub.files().size).toBe(6)
+  // The Mac goes on before the next sync.
+  mac.write('more', { body: 'more two and three' })
+  mac.write('back', { body: 'back one' })
+  mac.write('gone', { deletedAt: 5 })
+  mac.write('new', { body: 'new three' })
+  await settle()
+  expect(phone.live().map((e) => e.body).sort()).toEqual(['back one', 'more two and three', 'new three', 'same two'])
+  expect(mac.unsure.size).toBe(0)
+})
+
+test('a real edit elsewhere still counts after a lost answer', async () => {
+  mac.write('a', { body: 'one' })
+  await settle()
+  mac.write('a', { body: 'mac' })
+  hub.fail = (_, method) => (method === 'PATCH' ? new Response('{}', { status: 400 }) : undefined)
+  await expect(mac.sync()).rejects.toThrow()
+  hub.fail = undefined
+  phone.write('a', { body: 'phone' })
+  await phone.sync()
+  await settle()
+  expect(mac.live().map((e) => e.body).sort()).toEqual(['mac', 'phone'])
 })
