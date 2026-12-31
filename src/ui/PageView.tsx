@@ -7,6 +7,7 @@ import { Editor, type EditorHandle } from './Editor'
 import { Status, Toolbar } from './EntryView'
 import { back, go, useDraft, useStore } from './hooks'
 import { Icon } from './icons'
+import { Title } from './Title'
 import { failed, toast } from './toast'
 
 export function PageView({ title: raw }: { title: string }) {
@@ -73,15 +74,16 @@ function Notes({ id, title }: { id: string; title: string }) {
             </button>
           )}
         </header>
-        <input
-          className="title"
+        <Title
           aria-label="Page name"
           value={name}
-          onChange={(ev) => setName(ev.target.value)}
+          onText={setName}
           onBlur={() => void rename()}
           onKeyDown={(ev) => {
             if (ev.nativeEvent.isComposing) return
-            if (ev.key === 'Enter') ev.currentTarget.blur()
+            if (ev.key !== 'Enter') return
+            ev.preventDefault()
+            ev.currentTarget.blur()
           }}
         />
         <Editor ref={editor} value={draft.body} onChange={(body) => update({ body, title })} label="Page notes" hint="Add notes about this page" />
