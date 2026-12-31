@@ -8,6 +8,7 @@ import { Editor, tools, type EditorHandle } from './Editor'
 import { back, entryHref, pageHref, startIn, useDraft, useStore, type SaveState } from './hooks'
 import { Icon, MoodFace, moodName } from './icons'
 import { PhotoStrip } from './Photos'
+import { Title } from './Title'
 import { failed, toast } from './toast'
 
 export function Status({ state }: { state: SaveState }) {
@@ -152,12 +153,11 @@ export function EntryView({ id }: { id: string }) {
           </button>
         </div>
         {picking && <CategoryPicker title="Category" now={draft.category} onPick={(category) => update({ category })} onClose={() => setPicking(false)} />}
-        <input
-          className="title"
+        <Title
           placeholder="Title"
           aria-label="Title"
           value={draft.title}
-          onChange={(ev) => update({ title: ev.target.value })}
+          onText={(title) => update({ title })}
           onKeyDown={(ev) => {
             if (ev.key === 'Enter' && !ev.nativeEvent.isComposing) {
               ev.preventDefault()
